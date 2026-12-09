@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **CI no longer cancels runs.** `ci.yml` and `e2e.yml` drop their concurrency groups, so pushing again to a pull request no longer cancels the previous run and every commit keeps its own result. No behaviour change in the action.
 
+### Security
+
+- **Release tags can be signed with the maintainer's Ed25519 PGP key.** `.github/trusted-signers.asc` now also holds `C45BC7D2FF939BE4E68BE2444CC61D0BC2EBC674`, the key that signs the tags after v4.0.2. The RSA key `414687A3CD7E65B9` stays, so the older tags keep verifying. The tag table in `SECURITY.md` and the tag commands in `AGENTS.md` and the `Makefile` name the new key.
+
 ## [4.0.2] - 2026-11-16
 
 ### Changed
