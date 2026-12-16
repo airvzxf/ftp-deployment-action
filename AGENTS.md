@@ -124,7 +124,7 @@ the release branch BEFORE the tag.
     rewrites the SHA, so the branch-tip tag points at a commit
     that exists on no branch. Re-tag in two steps:
     `git tag -d vX.Y.Z && git push origin :refs/tags/vX.Y.Z`,
-    then `git -c gpg.format=openpgp tag -s vX.Y.Z -u 4CC61D0BC2EBC674 <merge-commit-sha>` (see ③) and
+    then `git -c gpg.format=openpgp tag -s vX.Y.Z -u 82DE44111B30F91F55BCEB1F414687A3CD7E65B9 <merge-commit-sha>` (see ③) and
     `git push origin vX.Y.Z`. Verify with
     `git rev-parse vX.Y.Z^{commit}` — it MUST match
     `git rev-parse main` (step ④ below). That equality is a
@@ -172,9 +172,8 @@ hold.
    key instead.
 
    ```bash
-   # PGP Ed25519 (current, every tag after v4.0.2; the RSA key
-   # 414687A3CD7E65B9 signed the PGP tags up to v4.0.2):
-   git -c gpg.format=openpgp tag -s vX.Y.Z -u 4CC61D0BC2EBC674 "$(git rev-parse HEAD)"
+   # PGP RSA (current, every tag since v2.11.12):
+   git -c gpg.format=openpgp tag -s vX.Y.Z -u 82DE44111B30F91F55BCEB1F414687A3CD7E65B9 "$(git rev-parse HEAD)"
    # SSH (v2.11.0 – v2.11.6, v2.11.9 – v2.11.11):
    git -c gpg.format=ssh tag -s vX.Y.Z "$(git rev-parse HEAD)"
    git push origin vX.Y.Z
@@ -234,7 +233,7 @@ git tag -d vX.Y.Z                          # delete local
 git push origin :refs/tags/vX.Y.Z          # delete remote
 git fetch origin main                      # re-sync to trunk
 git checkout main && git reset --hard origin/main
-git -c gpg.format=openpgp tag -s vX.Y.Z -u 4CC61D0BC2EBC674 "$(git rev-parse origin/main)"
+git -c gpg.format=openpgp tag -s vX.Y.Z -u 82DE44111B30F91F55BCEB1F414687A3CD7E65B9 "$(git rev-parse origin/main)"
 git push origin vX.Y.Z
 ```
 
@@ -268,17 +267,11 @@ being verified.
   entry: `israel.alberto.rv@gmail.com` (ED25519, fingerprint
   `SHA256:POu2Sr8ILb1IM05Vh1cGU3xivjx05QjWoWYhdLc6YHA`).
 - **`.github/trusted-signers.asc`** — PGP backend. The
-  maintainer's two PGP primary keys in ASCII-armored form: the
-  RSA key (long ID `414687A3CD7E65B9`, full fingerprint
+  maintainer's RSA PGP primary key in ASCII-armored form (long
+  ID `414687A3CD7E65B9`, full fingerprint
   `82DE44111B30F91F55BCEB1F414687A3CD7E65B9`), which signed
-  `v1.5.0`–`v2.10.0`, `v2.11.7`–`v2.11.8` and
-  `v2.11.12`–`v4.0.2`, and the Ed25519 key (long ID
-  `4CC61D0BC2EBC674`, full fingerprint
-  `C45BC7D2FF939BE4E68BE2444CC61D0BC2EBC674`), which signs every
-  tag after `v4.0.2`. The Ed25519 key expires on 2028-06-23:
-  when its expiry is extended, re-export it into this file, or
-  the runner sees an expired key and `git verify-tag` rejects
-  the tag. Imported into the runner's keyring **only when the
+  `v1.5.0`–`v2.10.0`, `v2.11.7`–`v2.11.8` and every PGP tag
+  since `v2.11.12`. Imported into the runner's keyring **only when the
   tag being verified is PGP-signed**. The
   `.asc` is **not** optional today:
   the maintainer alternates between the two backends and both

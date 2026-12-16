@@ -17,22 +17,17 @@
 #
 # PGP-signed tags are verified via the GPG backend after
 # `.github/trusted-signers.asc` is imported into the runner keyring.
-# That file holds two keys: the RSA key
+# That file holds the RSA key
 # (`82DE44111B30F91F55BCEB1F414687A3CD7E65B9`, long ID
 # `414687A3CD7E65B9`), used for v1.5.0-v2.10.0, v2.11.7-v2.11.8 and
-# v2.11.12-v4.0.2, and the Ed25519 key
-# (`C45BC7D2FF939BE4E68BE2444CC61D0BC2EBC674`, long ID
-# `4CC61D0BC2EBC674`), the current format, used for every tag after
-# v4.0.2.
+# every tag since v2.11.12.
 # This file (SSH) covers v2.11.0-v2.11.6 and v2.11.9-v2.11.11.
 # `git verify-tag` auto-detects which backend the tag used; the
 # workflow only imports the .asc into the keyring for PGP tags.
 #
 # SSH ED25519 fingerprint: SHA256:POu2Sr8ILb1IM05Vh1cGU3xivjx05QjWoWYhdLc6YHA
-# GPG long IDs: 414687A3CD7E65B9 (RSA, primary fingerprint
-# `82DE44111B30F91F55BCEB1F414687A3CD7E65B9`) and 4CC61D0BC2EBC674
-# (Ed25519, primary fingerprint
-# `C45BC7D2FF939BE4E68BE2444CC61D0BC2EBC674`).
+# GPG long ID: 414687A3CD7E65B9 (RSA, primary fingerprint
+# `82DE44111B30F91F55BCEB1F414687A3CD7E65B9`).
 #
 # Adding / removing signers: see AGENTS.md §"Tag signature guard"
 # for the canonical procedure.
