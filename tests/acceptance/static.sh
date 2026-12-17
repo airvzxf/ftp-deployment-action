@@ -473,22 +473,45 @@ _tmp17=$(mktemp -d) || _tmp17=""
 if [ -z "${_tmp17}" ] || [ ! -r "${_rel}" ] || ! command -v bash >/dev/null 2>&1; then
   _s17="${_s17} setup(need mktemp, bash and a readable ${_rel})"
 else
-  mkdir "${_tmp17}/bin"
-  # git shim: verify-tag succeeds; cat-file tag prints $S17_OBJ (or fails
-  # when S17_CATFILE_FAIL is set); rev-parse prints a fixed SHA.
+  mkdir "${_tmp17}/bin" "${_tmp17}/rt"
+  # git shim: fetch/show/config succeed; cat-file -t prints 'tag';
+  # verify-tag prints GOODSIG + VALIDSIG matching the gpg shim;
+  # cat-file tag prints $S17_OBJ (with PGP armour appended so detection passes,
+  # or fails on the second call when S17_CATFILE_FAIL is set); rev-parse prints a fixed SHA.
   cat > "${_tmp17}/bin/git" <<'GITEOF'
 #!/bin/sh
 case "$1" in
-  verify-tag) exit 0 ;;
+  fetch|config) exit 0 ;;
+  show) echo "-----BEGIN PGP PUBLIC KEY BLOCK-----"; exit 0 ;;
+  verify-tag)
+    printf '[GNUPG:] GOODSIG 0000000000000000 Test\n[GNUPG:] VALIDSIG AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA 2026-01-01 0 0 4 0 1 8 00 AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n' >&2
+    exit 0
+    ;;
   cat-file)
-    [ -z "${S17_CATFILE_FAIL:-}" ] || exit 128
-    printf '%s' "${S17_OBJ}"
+    if [ "$2" = "-t" ]; then
+      echo "tag"
+      exit 0
+    fi
+    if [ -n "${S17_CATFILE_FAIL:-}" ] && [ -f "${S17_SEEN}" ]; then
+      exit 128
+    fi
+    : > "${S17_SEEN}"
+    printf '%s\n-----BEGIN PGP SIGNATURE-----\nfake\n-----END PGP SIGNATURE-----\n' "${S17_OBJ}"
     ;;
   rev-parse) echo "0123456789abcdef0123456789abcdef01234567" ;;
   *) echo "git shim: unexpected: $*" >&2; exit 99 ;;
 esac
 GITEOF
-  chmod +x "${_tmp17}/bin/git"
+  cat > "${_tmp17}/bin/gpg" <<'GPGEOF'
+#!/bin/sh
+case "$*" in
+  *--list-keys*)
+    printf 'pub:u:3072:1:0000000000000000:0:::\nfpr:::::::::AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA:\n'
+    ;;
+esac
+exit 0
+GPGEOF
+  chmod +x "${_tmp17}/bin/git" "${_tmp17}/bin/gpg"
   awk '
     /^      - name: Verify tag signature/ { step = 1; next }
     step && /^        run: \|/            { cap = 1; next }
@@ -502,8 +525,10 @@ GITEOF
     # s17_run LABEL EXPECT(pass|fail) TAG OBJECT [catfile-fail] [pattern]
     s17_run() {
       : > "${_tmp17}/out"
-      S17_OBJ="$4" S17_CATFILE_FAIL="${5:-}" TAG="$3" \
-        GITHUB_OUTPUT="${_tmp17}/out" PATH="${_tmp17}/bin:${PATH}" \
+      rm -rf "${_tmp17}/rt" "${_tmp17}/seen"
+      mkdir -p "${_tmp17}/rt"
+      S17_OBJ="$4" S17_CATFILE_FAIL="${5:-}" S17_SEEN="${_tmp17}/seen" TAG="$3" \
+        RUNNER_TEMP="${_tmp17}/rt" GITHUB_OUTPUT="${_tmp17}/out" PATH="${_tmp17}/bin:${PATH}" \
         bash -c 'set -euo pipefail; . "$1"' _ "${_tmp17}/verify.sh" \
         > "${_tmp17}/log" 2>&1
       _rc=$?
@@ -543,7 +568,7 @@ release'
     s17_run "cat-file failing" fail v9.9.9 "${_o_match}" 1
     # (b) static shape and order, on the extracted block.
     _l_sed=$(grep -n "git cat-file tag \"refs/tags/\${TAG}\" | sed -n '1,/^\$/s/^tag //p'" "${_tmp17}/verify.sh" | cut -d: -f1)
-    _l_ver=$(grep -n '^if git verify-tag ' "${_tmp17}/verify.sh" | head -n1 | cut -d: -f1)
+    _l_ver=$(grep -n 'git verify-tag ' "${_tmp17}/verify.sh" | head -n1 | cut -d: -f1)
     _l_out=$(grep -n '^  *VERIFIED_COMMIT=' "${_tmp17}/verify.sh" | head -n1 | cut -d: -f1)
     case "${_l_sed}" in
       ''|*[!0-9]*) _s17="${_s17} (b)(exact cat-file | sed -n '1,/^\$/s/^tag //p' line not found exactly once)" ;;
@@ -1217,22 +1242,21 @@ else
   fail "S24 workflow run: scripts contain \${{ }} (move it to env:): ${_s24}"
 fi
 
-# S25 — release.yml picks the PGP import branch with the same anchored
+# S25 — release.yml verifies PGP signatures with the same anchored
 #       detection as scripts/verify-tag.sh (FND-0102, the counterpart of
-#       FND-0019). The old `grep -q 'BEGIN PGP SIGNATURE'` matched the
-#       text anywhere in the tag object, so an SSH-signed tag whose
-#       message quoted it failed with a false ".asc is missing" error.
-#       (a) the verify-tag-signature "Import GPG allow-list ..." run
-#           block is extracted with PyYAML and run under bash in a
-#           throwaway git repo (no global/system git config) with
-#           crafted tag objects and a `gpg` shim on PATH: SSH-signed
-#           tags whose message has the text mid-line or as a whole
-#           armour line, an unsigned annotated tag quoting it and a
-#           lightweight tag take the "no PGP signature block" branch
-#           with no .asc present and never call gpg; a PGP-signed tag
-#           (also one whose message has a whole SSH armour line) exits
-#           1 with the ".asc is missing" error, and imports the .asc
-#           when it is present;
+#       FND-0019), rejecting SSH-signed, unsigned, and lightweight tags
+#       even when the tag message quotes a PGP signature armour line.
+#       (a) the verify-tag-signature "Verify tag signature" run block is
+#           extracted with PyYAML and run under bash in a throwaway git
+#           repo (with a bare origin/main) with crafted tag objects and
+#           a `gpg` shim on PATH: SSH-signed tags whose message has the
+#           text mid-line or as a whole armour line, an unsigned
+#           annotated tag quoting it and a lightweight tag exit 1 with
+#           "has no PGP signature" and never call gpg; a PGP-signed tag
+#           exits 1 with ".github/trusted-signers.asc is missing" when
+#           origin/main lacks .asc, and calls `gpg --batch --quiet
+#           --import` when .asc is present (including when its message
+#           has a whole SSH armour line);
 #       (b) the step's awk program has the same three lines as
 #           detect_signature in scripts/verify-tag.sh (static match;
 #           the script itself is not run).
@@ -1250,15 +1274,15 @@ import sys, yaml
 doc = yaml.safe_load(open(sys.argv[1]))
 steps = ((doc.get("jobs") or {}).get("verify-tag-signature") or {}).get("steps") or []
 runs = [s.get("run") for s in steps
-        if str(s.get("name") or "").startswith("Import GPG allow-list")]
+        if s.get("id") == "verify" or str(s.get("name") or "") == "Verify tag signature"]
 if len(runs) != 1 or not isinstance(runs[0], str) or not runs[0].strip():
-    sys.exit("expected 1 'Import GPG allow-list' step with a run block, found %d" % len(runs))
+    sys.exit("expected 1 'Verify tag signature' step with a run block, found %d" % len(runs))
 sys.stdout.write(runs[0])
 PYEOF
 then
-  _s25="${_s25} (a)(cannot extract the import step: $(cat "${_tmp25}/pyerr"))"
+  _s25="${_s25} (a)(cannot extract the verify step: $(cat "${_tmp25}/pyerr"))"
 else
-  mkdir "${_tmp25}/bin" "${_tmp25}/repo"
+  mkdir "${_tmp25}/bin" "${_tmp25}/repo" "${_tmp25}/seed"
   cat > "${_tmp25}/bin/gpg" <<'GPGEOF'
 #!/bin/sh
 printf '%s\n' "$*" >> "${S25_GPG_LOG}"
@@ -1269,23 +1293,30 @@ GPGEOF
   _ssh="-----BEGIN SSH SIGNATURE-----${_nl}U1NIU0lHAAAAAQ==${_nl}-----END SSH SIGNATURE-----"
   _pgp="-----BEGIN PGP SIGNATURE-----${_nl}${_nl}iQEzBAABCAAdFiEE${_nl}=AbCd${_nl}-----END PGP SIGNATURE-----"
   # g25: git in the fixture repo, without the global or system config.
-  g25() { GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git -C "${_tmp25}/repo" "$@"; }
-  # s25_tag NAME MESSAGE: write a tag object for HEAD named NAME.
+  g25() { _d25=$1; shift; GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git -C "${_d25}" "$@"; }
+  # s25_tag NAME MESSAGE: write a tag object for HEAD named NAME in repo/.
   s25_tag() {
     printf 'object %s\ntype commit\ntag %s\ntagger t <t@example.invalid> 1 +0000\n\n%s\n' \
       "${_c25}" "$1" "$2" > "${_tmp25}/obj"
-    _o=$(g25 hash-object -t tag -w "${_tmp25}/obj") \
-      && g25 update-ref "refs/tags/$1" "${_o}"
+    _o=$(g25 "${_tmp25}/repo" hash-object -t tag -w "${_tmp25}/obj") \
+      && g25 "${_tmp25}/repo" update-ref "refs/tags/$1" "${_o}"
   }
   if ! {
-      g25 init -q . && echo x > "${_tmp25}/repo/f" && g25 add f \
-        && g25 -c user.email=t@example.invalid -c user.name=t \
-             -c commit.gpgsign=false commit -q -m c \
-        && g25 tag v0.0.1
+      GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git init -q --bare -b main "${_tmp25}/origin.git" \
+        && g25 "${_tmp25}/seed" init -q -b main . \
+        && g25 "${_tmp25}/seed" remote add origin "${_tmp25}/origin.git" \
+        && mkdir -p "${_tmp25}/seed/.github" \
+        && echo key > "${_tmp25}/seed/.github/trusted-signers.asc" \
+        && g25 "${_tmp25}/seed" add -A \
+        && g25 "${_tmp25}/seed" -c user.email=t@example.invalid -c user.name=t \
+             -c commit.gpgsign=false commit -q -m "with asc" \
+        && g25 "${_tmp25}/seed" push -q origin main \
+        && GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git clone -q "${_tmp25}/origin.git" "${_tmp25}/repo" \
+        && g25 "${_tmp25}/repo" tag v0.0.1
     } >/dev/null 2>&1; then
     _s25="${_s25} (a)(fixture repo setup failed)"
   else
-    _c25=$(g25 rev-parse HEAD)
+    _c25=$(g25 "${_tmp25}/repo" rev-parse HEAD)
     {
       s25_tag v0.0.2 "release, see BEGIN PGP SIGNATURE in the docs${_nl}${_ssh}" \
         && s25_tag v0.0.3 "release${_nl}-----BEGIN PGP SIGNATURE-----${_nl}not a real block${_nl}${_ssh}" \
@@ -1294,33 +1325,51 @@ GPGEOF
         && s25_tag v0.0.6 "release${_nl}-----BEGIN SSH SIGNATURE-----${_nl}not a real block${_nl}${_pgp}"
     } >/dev/null 2>&1 || _s25="${_s25} (a)(tag object fixtures failed)"
   fi
-  # s25_run LABEL TAG EXPECT(nopgp|missing|import) ; .asc only for import
+  # s25_set_asc yes|no: control whether origin/main has .github/trusted-signers.asc
+  s25_set_asc() {
+    if [ "$1" = yes ]; then
+      mkdir -p "${_tmp25}/seed/.github"
+      echo key > "${_tmp25}/seed/.github/trusted-signers.asc"
+      g25 "${_tmp25}/seed" add -A
+    else
+      g25 "${_tmp25}/seed" rm -q -f .github/trusted-signers.asc
+    fi
+    g25 "${_tmp25}/seed" -c user.email=t@example.invalid -c user.name=t \
+      -c commit.gpgsign=false commit -q --allow-empty -m "asc=$1"
+    g25 "${_tmp25}/seed" push -q origin main
+  }
+  # s25_run LABEL TAG EXPECT(nopgp|missing|import)
   s25_run() {
-    rm -rf "${_tmp25}/rt"; mkdir -p "${_tmp25}/rt/trusted"
-    [ "$3" != import ] || echo key > "${_tmp25}/rt/trusted/allowed_signers.asc"
+    rm -rf "${_tmp25}/rt"; mkdir -p "${_tmp25}/rt"
     : > "${_tmp25}/gpg.log"
+    if [ "$3" = missing ]; then
+      s25_set_asc no >/dev/null 2>&1
+    else
+      s25_set_asc yes >/dev/null 2>&1
+    fi
     (
       cd "${_tmp25}/repo" || exit 99
       GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null S25_GPG_LOG="${_tmp25}/gpg.log" \
-        TAG="$2" RUNNER_TEMP="${_tmp25}/rt" PATH="${_tmp25}/bin:${PATH}" \
+        TAG="$2" RUNNER_TEMP="${_tmp25}/rt" GITHUB_OUTPUT="${_tmp25}/gh_out" \
+        PATH="${_tmp25}/bin:${PATH}" \
         bash --noprofile --norc "${_tmp25}/step.sh"
     ) > "${_tmp25}/out" 2>&1
     _rc=$?
     case $3 in
       nopgp)
-        if [ "${_rc}" -ne 0 ] || ! grep -qF 'Tag has no PGP signature block' "${_tmp25}/out"; then
-          _s25="${_s25} (a)($1: expected the no-PGP branch, rc=${_rc}: $(head -n 3 "${_tmp25}/out" | tr '\n' ' '))"
+        if [ "${_rc}" -ne 1 ] || ! grep -qF 'has no PGP signature' "${_tmp25}/out"; then
+          _s25="${_s25} (a)($1: expected non-PGP rejection, rc=${_rc}: $(head -n 3 "${_tmp25}/out" | tr '\n' ' '))"
         elif [ -s "${_tmp25}/gpg.log" ]; then
           _s25="${_s25} (a)($1: gpg was called)"
         fi
         ;;
       missing)
-        if [ "${_rc}" -ne 1 ] || ! grep -qF 'ERROR: tag is PGP-signed but .github/trusted-signers.asc is missing' "${_tmp25}/out"; then
+        if [ "${_rc}" -ne 1 ] || ! grep -qF 'ERROR: .github/trusted-signers.asc is missing' "${_tmp25}/out"; then
           _s25="${_s25} (a)($1: expected the .asc-missing error, rc=${_rc}: $(head -n 3 "${_tmp25}/out" | tr '\n' ' '))"
         fi
         ;;
       import)
-        if [ "${_rc}" -ne 0 ] || ! grep -qF -- '--import' "${_tmp25}/gpg.log"; then
+        if ! grep -qF -- '--import' "${_tmp25}/gpg.log"; then
           _s25="${_s25} (a)($1: expected gpg --import, rc=${_rc}: $(head -n 3 "${_tmp25}/out" | tr '\n' ' '))"
         fi
         ;;
@@ -1333,7 +1382,7 @@ GPGEOF
     s25_run "lightweight tag" v0.0.1 nopgp
     s25_run "PGP tag, no .asc" v0.0.5 missing
     s25_run "PGP tag, .asc present" v0.0.5 import
-    s25_run "PGP tag, message has a whole SSH armour line" v0.0.6 missing
+    s25_run "PGP tag, message has a whole SSH armour line" v0.0.6 import
   fi
   # (b) same awk lines as verify-tag.sh's detect_signature.
   # shellcheck disable=SC2016
@@ -1341,14 +1390,14 @@ GPGEOF
       '$0 == "-----BEGIN SSH SIGNATURE-----" { fmt = "ssh" }' \
       'END { if (fmt == "") fmt = "unsigned"; print fmt }'; do
     grep -qF -- "${_l25}" "${_tmp25}/step.sh" \
-      || _s25="${_s25} (b)(import step lacks: ${_l25})"
+      || _s25="${_s25} (b)(verify step lacks: ${_l25})"
     grep -qF -- "${_l25}" scripts/verify-tag.sh \
       || _s25="${_s25} (b)(scripts/verify-tag.sh lacks: ${_l25})"
   done
 fi
 rm -rf "${_tmp25}"
 if [ -z "${_s25}" ]; then
-  pass "S25 release.yml imports the PGP allow-list only for a PGP armour line, as verify-tag.sh detects it"
+  pass "S25 release.yml accepts only PGP signatures with the same anchored detection as verify-tag.sh"
 else
   fail "S25 release.yml PGP detection:${_s25}"
 fi

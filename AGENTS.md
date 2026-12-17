@@ -247,48 +247,28 @@ pull the orphan image by accident.
 
 The `verify-tag-signature` job in `release.yml` runs
 `git verify-tag` on the pushed tag and rejects the build if
-the signature is not produced by a key in
-`.github/trusted-signers` (SSH backend) or
-`.github/trusted-signers.asc` (PGP backend). The allow-list is
-**fetched from `origin/main`** (NOT the tagged tree) so revoking
-a key on main takes effect on the next release — reading it
-from the tagged tree would make revocation structurally
-impossible because the trust anchor would be the same object
-being verified.
+the signature is not produced by a PGP key in
+`.github/trusted-signers.asc`. The allow-list is **fetched from
+`origin/main`** (NOT the tagged tree) so revoking a key on main
+takes effect on the next release — reading it from the tagged
+tree would make revocation structurally impossible because the
+trust anchor would be the same object being verified. Only PGP
+signatures are accepted; unsigned and SSH-signed tags are
+rejected.
 
-- **`.github/trusted-signers`** — SSH backend. Each line is
-  `<principal> <key-type> <key-body>`. Used by `git config
-  gpg.ssh.allowedsignersfile` so `git verify-tag` can check
-  SSH-signed tags. **Matching is by key body, not by
-  principal** — git resolves the principal via
-  `ssh-keygen -Y find-principals` and accepts the signature
-  if any principal in this file owns the key that produced
-  it. Treat every line as an unconditional grant. Current
-  entry: `israel.alberto.rv@gmail.com` (ED25519, fingerprint
-  `SHA256:POu2Sr8ILb1IM05Vh1cGU3xivjx05QjWoWYhdLc6YHA`).
-- **`.github/trusted-signers.asc`** — PGP backend. The
+- **`.github/trusted-signers.asc`** — PGP allow-list. The
   maintainer's RSA PGP primary key in ASCII-armored form (long
   ID `414687A3CD7E65B9`, full fingerprint
   `82DE44111B30F91F55BCEB1F414687A3CD7E65B9`), which signed
   `v1.5.0`–`v2.10.0`, `v2.11.7`–`v2.11.8` and every PGP tag
-  since `v2.11.12`. Imported into the runner's keyring **only when the
-  tag being verified is PGP-signed**. The
-  `.asc` is **not** optional today:
-  the maintainer alternates between the two backends and both
-  keys are load-bearing for at least one shipped release. Do
-  not remove the file until the most recent PGP-signed tag is
-  at least one minor version old (see "Removing a signer"
-  below).
-
-`git verify-tag` auto-detects which backend the tag used, so the
-verification itself needs no branch; the workflow only imports
-`.github/trusted-signers.asc` into the keyring when the tag has a
-PGP signature.
+  since `v2.11.12`. Imported into an isolated `GNUPGHOME` and
+  checked via `git verify-tag --raw` requiring both `GOODSIG`
+  and a matching primary fingerprint in `VALIDSIG`.
 
 Local verification of any tag in the clone:
 
 ```sh
-scripts/verify-tag.sh v2.11.0   # SSH path
+scripts/verify-tag.sh v4.0.2    # PGP path
 scripts/verify-tag.sh v2.10.0   # PGP path
 scripts/verify-tag.sh v1.3.3    # lightweight, exits 0 with INFO
 ```
@@ -299,11 +279,8 @@ trap on exit, and git config is passed via `git -c` overrides.
 
 **Adding a new trusted signer** requires a PR that:
 
-1. Appends one entry to `.github/trusted-signers` (and, **if
-   the new signer uses PGP**, appends a
-   `-----BEGIN PGP PUBLIC KEY BLOCK-----` to
-   `.github/trusted-signers.asc`; if all signers are SSH-only
-   the `.asc` file may be deleted).
+1. Appends a `-----BEGIN PGP PUBLIC KEY BLOCK-----` to
+   `.github/trusted-signers.asc`.
 2. Documents the signer's key fingerprint and identity in
    `.github/CONTRIBUTING.md` (or `SECURITY.md` if no
    `CONTRIBUTING.md` exists) so the audit log captures who

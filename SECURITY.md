@@ -29,29 +29,20 @@ refuses to publish an image whose tag fails either check.
 |---|---|---|---|
 | `v1.0-alpha.1` … `v1.3.3` | Lightweight (unsigned) | n/a — EOL | n/a |
 | `v1.5.0` … `v2.10.0` | PGP (RSA) | `.github/trusted-signers.asc` | `82DE44111B30F91F55BCEB1F414687A3CD7E65B9` (long ID `414687A3CD7E65B9`) |
-| `v2.11.0` … `v2.11.6` | SSH (ED25519) | `.github/trusted-signers` | `SHA256:POu2Sr8ILb1IM05Vh1cGU3xivjx05QjWoWYhdLc6YHA` (principal `israel.alberto.rv@gmail.com`) |
+| `v2.11.0` … `v2.11.6` | SSH (ED25519, retired) | historical only | `SHA256:POu2Sr8ILb1IM05Vh1cGU3xivjx05QjWoWYhdLc6YHA` (principal `israel.alberto.rv@gmail.com`) |
 | `v2.11.7` … `v2.11.8` | PGP (RSA) | `.github/trusted-signers.asc` | `82DE44111B30F91F55BCEB1F414687A3CD7E65B9` (long ID `414687A3CD7E65B9`) |
-| `v2.11.9` … `v2.11.11` | SSH (ED25519) | `.github/trusted-signers` | `SHA256:POu2Sr8ILb1IM05Vh1cGU3xivjx05QjWoWYhdLc6YHA` (principal `israel.alberto.rv@gmail.com`) |
+| `v2.11.9` … `v2.11.11` | SSH (ED25519, retired) | historical only | `SHA256:POu2Sr8ILb1IM05Vh1cGU3xivjx05QjWoWYhdLc6YHA` (principal `israel.alberto.rv@gmail.com`) |
 | `v2.11.12` and later (current) | PGP (RSA) | `.github/trusted-signers.asc` | `82DE44111B30F91F55BCEB1F414687A3CD7E65B9` (long ID `414687A3CD7E65B9`) |
 
-The maintainer alternates between the two backends; both
-allow-lists are committed to the repo and both keys are
-load-bearing for at least one shipped release. To check
-which backend a specific tag uses, run
-`scripts/verify-tag.sh <tag>` (it auto-detects and prints
-the key fingerprint). `git verify-tag` itself auto-detects
-the backend; the workflow's `verify-tag-signature` job
-always fetches the SSH allow-list from `origin/main` (and fails
-if it is empty) and points `gpg.ssh.allowedSignersFile` at it,
-and imports the PGP keyring only when the tag is PGP-signed (a
-line that is exactly `-----BEGIN PGP SIGNATURE-----` starts its
-signature block, detected as `scripts/verify-tag.sh` does). The
-`.asc` file is **not** optional — it is required to verify
-`v1.5.0`–`v2.10.0`, `v2.11.7`–`v2.11.8` and every tag since
-`v2.11.12`, and it holds the RSA PGP key. Do not remove
-it until the most recent PGP-signed tag is at least one
-minor version old (see AGENTS.md §"Tag signature guard" →
-"Removing a signer").
+SSH tag signing has been retired: starting with the GPG-only
+migration, only PGP-signed tags matching
+`.github/trusted-signers.asc` (fetched from `origin/main`) are
+accepted by `release.yml` and `scripts/verify-tag.sh`. The
+historical SSH-signed tags (`v2.11.0`–`v2.11.6`,
+`v2.11.9`–`v2.11.11`) are kept in the table above for the
+record, but `.github/trusted-signers` has been removed and
+those tags no longer verify with `release.yml` or
+`scripts/verify-tag.sh`.
 
 The maintainer's RSA PGP public key can be fetched from
 <https://keys.openpgp.net/search?q=82DE44111B30F91F55BCEB1F414687A3CD7E65B9>
@@ -59,25 +50,22 @@ or with
 `gpg --keyserver keys.openpgp.net --recv-keys 82DE44111B30F91F55BCEB1F414687A3CD7E65B9`
 to verify the RSA-signed tags (`v1.5.0`–`v2.10.0`,
 `v2.11.7`–`v2.11.8` and every tag since `v2.11.12`) locally.
-The SSH key is the maintainer's
-standard GitHub authentication key (fingerprint on the user's
-GitHub settings page).
 
-**Verify any tag locally** with the in-repo script (handles all
-three formats; safe to run, writes nothing to your `~/.gnupg` or
+**Verify a PGP-signed tag locally** with the in-repo script
+(safe to run, writes nothing to your `~/.gnupg` or
 `.git/config`):
 
 ```sh
-scripts/verify-tag.sh v2.11.9   # SSH path
+scripts/verify-tag.sh v4.0.2    # PGP path
 scripts/verify-tag.sh v2.11.8   # PGP path
 scripts/verify-tag.sh v2.10.0   # PGP path
 scripts/verify-tag.sh v1.3.3    # lightweight, exits 0 with INFO
 ```
 
-Or by hand (the script is a thin wrapper around these calls):
+Or by hand (for CI parity against `.github/trusted-signers.asc`):
 
 ```sh
-git verify-tag <tag>      # exit 0 + "Good signature" for signed tags
+GNUPGHOME=$(mktemp -d) sh -c 'gpg --import .github/trusted-signers.asc && git -c gpg.format=openpgp verify-tag --raw vX.Y.Z'
 git cat-file -t <tag>     # 'tag' for annotated, 'commit' for lightweight
 git cat-file tag <tag> | sed -n '1,/^$/s/^tag //p'   # must print <tag>
 ```
