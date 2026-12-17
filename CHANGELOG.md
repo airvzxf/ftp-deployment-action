@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **CI no longer cancels runs.** `ci.yml` and `e2e.yml` drop their concurrency groups, so pushing again to a pull request no longer cancels the previous run and every commit keeps its own result. No behaviour change in the action.
+- **Release tags must be PGP-signed.** SSH signature verification and `.github/trusted-signers` have been removed from `release.yml` and `scripts/verify-tag.sh`; only PGP-signed tags matching `.github/trusted-signers.asc` (fetched from `origin/main`) are accepted.
 
 ## [4.0.2] - 2026-11-16
 
