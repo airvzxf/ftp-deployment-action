@@ -28,7 +28,7 @@ page from the `CHANGELOG.md` section for the new version.
 | Registries | ghcr.io (primary), docker.io (optional), public.ecr.aws (optional) |
 | Image signing | cosign keyless via OIDC (Sigstore Fulcio) |
 | SBOM | CycloneDX JSON via `anchore/sbom-action`, attached as in-toto attestation |
-| Tag signing | PGP (v1.5.0 – v2.10.0, v2.11.7 – v2.11.8, v2.11.12+) and SSH (v2.11.0 – v2.11.6, v2.11.9 – v2.11.11) — see "Tag signature guard" |
+| Tag signing | PGP only (RSA; v1.5.0 – v2.10.0, v2.11.7 – v2.11.8, v2.11.12+); SSH signed v2.11.0 – v2.11.6 and v2.11.9 – v2.11.11, now retired — see "Tag signature guard" |
 
 ## Stack
 
@@ -161,21 +161,18 @@ hold.
    A pre-release uses the same `VERSION` as its final tag, so
    `vX.Y.Z` and `vX.Y.Z-rc.1` both need `VERSION` = `X.Y.Z`.
 
-③ **Tag with `-s` (GPG-signed) or `-s` with the SSH key
-   (`-u` for GPG, no flag for SSH), pointing at the merge
-   SHA.** The signing format determines which entry in the
-   in-repo allow-list (`SECURITY.md` table) the workflow will
-   consult. Always pass `-c gpg.format=...`, so the tag does not
-   depend on the local git config: with `gpg.format=ssh`, a plain
-   `git tag -s -u <PGP long ID>` fails with `Couldn't load public
-   key <PGP long ID>`, and a plain `git tag -s` signs with the SSH
-   key instead.
+③ **Tag with `-s` and the RSA PGP key (`-u`), pointing at
+   the merge SHA.** The workflow accepts only PGP signatures
+   from a key in `.github/trusted-signers.asc`; an SSH-signed
+   tag is rejected. Always pass `-c gpg.format=openpgp`, so the
+   tag does not depend on the local git config: with
+   `gpg.format=ssh`, a plain `git tag -s -u <PGP long ID>` fails
+   with `Couldn't load public key <PGP long ID>`, and a plain
+   `git tag -s` signs with an SSH key, which the release
+   rejects.
 
    ```bash
-   # PGP RSA (current, every tag since v2.11.12):
    git -c gpg.format=openpgp tag -s vX.Y.Z -u 82DE44111B30F91F55BCEB1F414687A3CD7E65B9 "$(git rev-parse HEAD)"
-   # SSH (v2.11.0 – v2.11.6, v2.11.9 – v2.11.11):
-   git -c gpg.format=ssh tag -s vX.Y.Z "$(git rev-parse HEAD)"
    git push origin vX.Y.Z
    ```
 
@@ -210,12 +207,8 @@ hold.
    tag commit is on `origin/main` (implied by ④);
    `Verify · tag is signed by a trusted signer` passes
    if `git verify-tag vX.Y.Z` succeeds against the allow-list
-   fetched from `origin/main` (SSH backend via
-   `.github/trusted-signers`, PGP backend via
-   `.github/trusted-signers.asc` — the current format, used by
-   every tag since v2.11.12 and by v1.5.0-v2.10.0 and
-   v2.11.7-v2.11.8; SSH signed v2.11.0-v2.11.6 and
-   v2.11.9-v2.11.11). Both jobs run in parallel and `Build · release image`
+   fetched from `origin/main` (`.github/trusted-signers.asc`,
+   PGP only; see "Tag signature guard"). Both jobs run in parallel and `Build · release image`
    runs only after both pass; the build is pinned to the
    immutable tag commit SHA so a tag force-push mid-run
    cannot redirect it. `Publish · GitHub Release` creates
